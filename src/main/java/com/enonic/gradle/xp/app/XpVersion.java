@@ -62,4 +62,14 @@ public class XpVersion
     {
         return new XpVersion( version );
     }
+
+    /**
+     * {@code true} for a semantic version ({@code 1.2.3}, {@code 1.2.3-SNAPSHOT}, {@code 1.2.3-rc.1+build.5}): the form the
+     * application descriptor ({@code enonic.yaml}) declares versions in. XP rejects a descriptor declaring a version in any other
+     * form, the version of a bundle ({@code 1.2.3.SNAPSHOT}) and a short version ({@code 1.2}) included.
+     */
+    static boolean isSemanticVersion( final String version )
+    {
+        return version != null && VERSION_REGEX.matcher( version ).matches();
+    }
 }
