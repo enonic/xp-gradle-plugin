@@ -208,6 +208,32 @@ app {
 }
 ----
 
+==== Application descriptor
+
+An application may ship an application descriptor, `enonic.yaml` (or `enonic.yml`, `application.yaml`, `application.yml`) in `src/main/resources`. Besides `title`, `description` and the vendor, the descriptor may declare `name`, `version`, `minSystemVersion` and `maxSystemVersion`, the same values the build writes to the manifest of the jar (`Bundle-SymbolicName`, `Bundle-Version`, `X-System-Version`).
+
+[source,yaml]
+----
+kind: "Application"
+name: "com.example.myapp"
+version: "1.0.0-SNAPSHOT"
+minSystemVersion: "8.2.0"
+maxSystemVersion: "9.0.0"
+title: "My Application"
+----
+
+A value the descriptor declares and the build does not is taken from the descriptor:
+
+* `name` becomes `app.name` unless the `appName` property or `app.name` is set;
+* `version` becomes the project version unless `version` is set (in `gradle.properties` or the build script);
+* `minSystemVersion` and `maxSystemVersion` become the `X-System-Version` of the manifest, as the range `[minSystemVersion,maxSystemVersion)` (the next major version bounds it when `maxSystemVersion` is left out), when that range narrows the one of the build (see below) and holds the XP version built against. `app.systemVersion` itself, which the included libraries are resolved by, stays as it is.
+
+A value both declare must be the same: XP rejects an application whose descriptor and manifest disagree, so the plugin checks them first. The `verifyApplicationDescriptor` task checks the descriptor in `src/main/resources`; `jar` depends on it, and every other task `jar` depends on runs after it, so a descriptor that disagrees fails the build before the slow steps (an npm build, say). `jar` itself then checks the descriptor among the files it packages, so a descriptor written by an npm build, or a value `processResources` fills in (`version: "${version}"`, which the task leaves to `jar`), is checked too. `1.0.0-SNAPSHOT` and `1.0.0.SNAPSHOT` are the same version to the check.
+
+The descriptor declares semantic versions (`major.minor.patch[-prerelease][+build]`): `1.0` or `1.0.0.SNAPSHOT` fail the check, as XP would not read them. A field left out of the descriptor is not checked: the manifest alone declares it then.
+
+Without a descriptor declaring it, `app.systemVersion` becomes the `X-System-Version` range `[major.minor,major+1)`, and XP reads `minSystemVersion` and `maxSystemVersion` from the bounds of that range: `xpVersion = 8.2.1` declares `minSystemVersion` `8.2.0` and `maxSystemVersion` `9.0.0`. A descriptor declaring `minSystemVersion: "8.2.1"` with `xpVersion = 8.2.1` narrows that range to `[8.2.1,9)`, and the manifest declares it. A descriptor declaring `minSystemVersion: "8.3.0"` with `xpVersion = 8.2.1` fails the check, as the build is outside the range, and so does one declaring `minSystemVersion: "8.1.0"`, as an application compiled against 8.2.1 cannot claim an older version; to declare another range, set it in the build: `app { systemVersion = "[8.1,9)" }`.
+
 Plugin defines two dependency configurations `include` and `webjar`
 [source,groovy]
 ----

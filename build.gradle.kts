@@ -11,6 +11,7 @@ repositories {
 
 dependencies {
     implementation(libs.bnd.gradle)
+    implementation(libs.snakeyaml)
 
     testImplementation(platform(libs.junit.bom))
     testImplementation(platform(libs.mockito.bom))
