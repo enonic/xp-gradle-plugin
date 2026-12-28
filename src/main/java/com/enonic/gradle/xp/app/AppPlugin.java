@@ -16,6 +16,7 @@ import org.gradle.api.Plugin;
 import org.gradle.api.Project;
 import org.gradle.api.Task;
 import org.gradle.api.artifacts.Configuration;
+import org.gradle.api.file.FileTree;
 import org.gradle.api.plugins.JavaPlugin;
 import org.gradle.api.publish.maven.tasks.PublishToMavenRepository;
 import org.gradle.api.tasks.SourceSetContainer;
@@ -94,13 +95,14 @@ public final class AppPlugin
     /**
      * What the application descriptor in the sources declares becomes the default of the build: the name of the application
      * and the version of the project. A value the build declares too stays as the build declares it, and the check of the
-     * descriptor fails the build when the two disagree.
+     * descriptor fails the build when the two disagree. A value a build step fills in ({@code name: "${name}"}) is no default: it
+     * is not a name yet.
      *
      * @return the descriptor, for the system version range it may declare
      */
     private Optional<ApplicationDescriptor> applyDescriptorDefaults()
     {
-        final Optional<ApplicationDescriptor> descriptor = readSourceDescriptor();
+        final Optional<ApplicationDescriptor> descriptor = readSourceDescriptor().map( ApplicationDescriptor::literalFields );
         descriptor.ifPresent( d -> {
             if ( d.name != null )
             {
@@ -160,14 +162,14 @@ public final class AppPlugin
     /**
      * The descriptor is checked against the manifest twice: the one in the sources by the {@code verifyApplicationDescriptor}
      * task, which {@code jar} depends on and every other task {@code jar} waits for runs after, so a descriptor that disagrees
-     * fails the build before the slow steps (an npm build, say); and the one the jar packages, which a build step may have
-     * written or filled in, by {@code jar} itself before it packages anything.
+     * fails the build before the slow steps (an npm build, say); and the one in the jar built, which a build step may have
+     * written, renamed or filled in, by {@code jar} itself once it has built the archive.
      */
     private void applyVerifyApplicationDescriptorTask( final String systemVersionRange )
     {
         final String applicationName = appExt.getName().get();
         final String bundleVersion = bundleVersion();
-        final List<File> sourceDescriptors = sourceDescriptorCandidates();
+        final FileTree sourceDescriptors = sourceDescriptorCandidates();
         final TaskProvider<VerifyApplicationDescriptorTask> verify =
             project.getTasks().register( VERIFY_APPLICATION_DESCRIPTOR_TASK, VerifyApplicationDescriptorTask.class, task -> {
                 task.getDescriptorFiles().from( sourceDescriptors );
@@ -179,12 +181,13 @@ public final class AppPlugin
         // every task the jar waits for, not only the direct ones: a build running tasks in parallel starts any of them otherwise
         tasksBefore( jar ).forEach( task -> task.mustRunAfter( verify ) );
         jar.dependsOn( verify );
-        jar.doFirst( new VerifyPackagedApplicationDescriptor( applicationName, bundleVersion, systemVersionRange ) );
+        // after the actions of the bnd plugin, which build the archive: the descriptor in it is the one XP reads
+        jar.doLast( new VerifyPackagedApplicationDescriptor( applicationName, bundleVersion, systemVersionRange ) );
     }
 
     /**
-     * Checks the descriptor among the files the jar packages, the one XP reads. A class rather than a lambda, so the
-     * configuration cache stores it.
+     * Checks the descriptor at the root of the jar built, the one XP reads: whatever the build renamed, filtered or added to the
+     * archive is checked as it ended up there. A class rather than a lambda, so the configuration cache stores it.
      */
     static final class VerifyPackagedApplicationDescriptor
         implements Action<Task>
@@ -205,39 +208,42 @@ public final class AppPlugin
         @Override
         public void execute( final Task task )
         {
-            final Set<File> files =
-                ( (Jar) task ).getSource().getAsFileTree().matching( filter -> filter.include( ApplicationDescriptor.PATHS ) ).getFiles();
-            ApplicationDescriptor.read( files )
+            final File archive = ( (Jar) task ).getArchiveFile().get().getAsFile();
+            ApplicationDescriptor.readArchive( archive )
                 .ifPresent( descriptor -> VerifyApplicationDescriptorTask.verify( descriptor, applicationName, bundleVersion, systemVersionRange ) );
         }
     }
 
     /**
      * The files that may be the descriptor in the sources: the resources of the main source set named as
-     * {@link ApplicationDescriptor#PATHS}, whether they exist or not.
+     * {@link ApplicationDescriptor#PATHS}, the ones the source set includes.
      */
-    private List<File> sourceDescriptorCandidates()
+    private FileTree sourceDescriptorCandidates()
     {
         final SourceSetContainer sourceSets = project.getExtensions().getByType( SourceSetContainer.class );
-        return sourceSets.getByName( "main" )
-            .getResources()
-            .getSrcDirs()
-            .stream()
-            .flatMap( dir -> ApplicationDescriptor.PATHS.stream().map( path -> new File( dir, path ) ) )
-            .toList();
+        return sourceSets.getByName( "main" ).getResources().matching( filter -> filter.include( ApplicationDescriptor.PATHS ) );
     }
 
     /**
      * The descriptor among the resources of the main source set, read as it is in the sources: the one the build is configured
      * from. The one the jar packages may differ ({@code processResources} expanding it, say), and that one is the one checked.
+     * A descriptor that cannot be read is no descriptor here: the {@code verifyApplicationDescriptor} task reports it, so a
+     * build not making the jar (cleaning, listing tasks) goes on.
      */
     private Optional<ApplicationDescriptor> readSourceDescriptor()
     {
-        // read through a provider, so the configuration cache sees the descriptor as an input
-        return ApplicationDescriptor.read( sourceDescriptorCandidates(), file -> project.getProviders()
-            .fileContents( project.getObjects().fileProperty().fileValue( file ) )
-            .getAsText()
-            .get() );
+        try
+        {
+            // read through a provider, so the configuration cache sees the descriptor as an input
+            return ApplicationDescriptor.read( sourceDescriptorCandidates().getFiles(), file -> project.getProviders()
+                .fileContents( project.getObjects().fileProperty().fileValue( file ) )
+                .getAsText()
+                .get() );
+        }
+        catch ( IllegalArgumentException e )
+        {
+            return Optional.empty();
+        }
     }
 
     private void applyDevTask()

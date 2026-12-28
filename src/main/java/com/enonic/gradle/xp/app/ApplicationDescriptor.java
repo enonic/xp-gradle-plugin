@@ -2,7 +2,9 @@ package com.enonic.gradle.xp.app;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Collection;
 import java.util.Comparator;
@@ -12,6 +14,8 @@ import java.util.Optional;
 import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 
 import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.Yaml;
@@ -82,6 +86,35 @@ final class ApplicationDescriptor
             .filter( file -> PATHS.contains( file.getName() ) )
             .min( Comparator.comparingInt( file -> PATHS.indexOf( file.getName() ) ) )
             .map( file -> parse( file.getName(), contents.apply( file ) ) );
+    }
+
+    /**
+     * The descriptor at the root of the given archive, the way XP reads it from the jar of the application: the first of
+     * {@link #PATHS} among its entries. Empty when the archive holds none.
+     *
+     * @throws IllegalArgumentException when the descriptor is not a YAML mapping, or a field compared is not a string
+     */
+    static Optional<ApplicationDescriptor> readArchive( final File archive )
+    {
+        try (ZipFile zip = new ZipFile( archive ))
+        {
+            for ( final String path : PATHS )
+            {
+                final ZipEntry entry = zip.getEntry( path );
+                if ( entry != null && !entry.isDirectory() )
+                {
+                    try (InputStream in = zip.getInputStream( entry ))
+                    {
+                        return Optional.of( parse( path, new String( in.readAllBytes(), StandardCharsets.UTF_8 ) ) );
+                    }
+                }
+            }
+            return Optional.empty();
+        }
+        catch ( IOException e )
+        {
+            throw new UncheckedIOException( "Cannot read application descriptor from " + archive, e );
+        }
     }
 
     private static String readText( final File file )

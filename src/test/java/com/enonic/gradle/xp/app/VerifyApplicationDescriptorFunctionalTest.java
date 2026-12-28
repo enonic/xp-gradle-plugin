@@ -252,4 +252,84 @@ class VerifyApplicationDescriptorFunctionalTest
         assertTrue( result.getOutput().contains( "enonic.yaml declares version [1.0.1] but the project version is [1.0.0-SNAPSHOT]" ),
                     result.getOutput() );
     }
+
+    /**
+     * A descriptor that cannot be read fails the check, not the configuration: a build not making the jar goes on.
+     */
+    @Test
+    void malformedDescriptorFailsTheCheckOnly()
+        throws IOException
+    {
+        descriptor( "kind: \"Application\"\nversion: [1, 0]\n" );
+
+        assertEquals( TaskOutcome.UP_TO_DATE, runner().withArguments( "clean" ).build().task( ":clean" ).getOutcome() );
+        final BuildResult result = runner().buildAndFail();
+        assertEquals( TaskOutcome.FAILED, result.task( ":" + TASK ).getOutcome() );
+        assertTrue( result.getOutput().contains( "Field version of application descriptor enonic.yaml must be a string" ), result.getOutput() );
+    }
+
+    /**
+     * A name a build step fills in is no default for the application name, and the build is configured without it.
+     */
+    @Test
+    void namePlaceholderIsNoDefault()
+        throws IOException
+    {
+        write( "gradle.properties", "version = 1.0.0-SNAPSHOT\nxpVersion = 8.2.1\n" );
+        write( "build.gradle", "plugins {\n    id 'com.enonic.xp.app'\n}\n" + TOOLCHAIN +
+            "processResources { filesMatching('enonic.yaml') { expand(name: 'com.example.other') } }\n" );
+        descriptor( "kind: \"Application\"\nname: \"${name}\"\n" );
+
+        final BuildResult result = runner().withArguments( "jar" ).buildAndFail();
+        assertEquals( TaskOutcome.SUCCESS, result.task( ":" + TASK ).getOutcome() );
+        assertEquals( TaskOutcome.FAILED, result.task( ":jar" ).getOutcome() );
+        assertTrue( result.getOutput().contains( "enonic.yaml declares name [com.example.other] but the application name is [" ),
+                    result.getOutput() );
+    }
+
+    /**
+     * A descriptor the source set excludes is not packaged, so it is not checked either.
+     */
+    @Test
+    void descriptorExcludedFromTheResourcesIsNotChecked()
+        throws IOException
+    {
+        write( "build.gradle", "plugins {\n    id 'com.enonic.xp.app'\n}\n" + TOOLCHAIN + "sourceSets.main.resources.exclude 'enonic.yaml'\n" );
+        descriptor( "kind: \"Application\"\nversion: \"1.0.1\"\n" );
+
+        final BuildResult result = runner().withArguments( "jar" ).build();
+        assertEquals( TaskOutcome.NO_SOURCE, result.task( ":" + TASK ).getOutcome() );
+        assertEquals( TaskOutcome.SUCCESS, result.task( ":jar" ).getOutcome() );
+    }
+
+    /**
+     * The jar checks the descriptor as it ended up in the archive: a file renamed into one is checked, and one packaged
+     * outside the root is not.
+     */
+    @Test
+    void descriptorInTheArchiveBuiltIsChecked()
+        throws IOException
+    {
+        write( "build.gradle", "plugins {\n    id 'com.enonic.xp.app'\n}\n" + TOOLCHAIN +
+            "jar { rename { it == 'descriptor.template' ? 'enonic.yaml' : it } }\n" );
+        write( "src/main/resources/descriptor.template", "kind: \"Application\"\nversion: \"1.0.1\"\n" );
+
+        final BuildResult result = runner().withArguments( "jar" ).buildAndFail();
+        assertEquals( TaskOutcome.NO_SOURCE, result.task( ":" + TASK ).getOutcome() );
+        assertEquals( TaskOutcome.FAILED, result.task( ":jar" ).getOutcome() );
+        assertTrue( result.getOutput().contains( "enonic.yaml declares version [1.0.1] but the project version is [1.0.0-SNAPSHOT]" ),
+                    result.getOutput() );
+    }
+
+    @Test
+    void descriptorPackagedOutsideTheRootIsNotChecked()
+        throws IOException
+    {
+        write( "build.gradle", "plugins {\n    id 'com.enonic.xp.app'\n}\n" + TOOLCHAIN +
+            "sourceSets.main.resources.exclude 'enonic.yaml'\njar { from('src/main/resources/enonic.yaml') { into 'docs' } }\n" );
+        descriptor( "kind: \"Application\"\nversion: \"1.0.1\"\n" );
+
+        final BuildResult result = runner().withArguments( "jar" ).build();
+        assertEquals( TaskOutcome.SUCCESS, result.task( ":jar" ).getOutcome() );
+    }
 }
