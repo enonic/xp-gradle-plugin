@@ -86,6 +86,15 @@ public class AppExtension
         return this.name;
     }
 
+    /**
+     * The name the application descriptor declares: the name of the application unless the build names it, through the
+     * {@code appName} property or {@code app.name}.
+     */
+    void descriptorName( final String name )
+    {
+        this.name.convention( this.project.getProviders().gradleProperty( "appName" ).orElse( name ) );
+    }
+
     public void setName( final String name )
     {
         this.name.set( name );

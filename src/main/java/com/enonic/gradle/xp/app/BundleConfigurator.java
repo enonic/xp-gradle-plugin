@@ -48,7 +48,11 @@ final class BundleConfigurator
         this.ext = (BundleTaskExtension) project.getTasks().getByName( "jar" ).getExtensions().getByName( "bundle" );
     }
 
-    boolean configure( final AppExtension application, final XpVersion xpVersion )
+    /**
+     * @param systemVersionRange the {@code X-System-Version} of the manifest: the range of the XP version, unless the
+     *                           application descriptor narrows it
+     */
+    boolean configure( final AppExtension application, final XpVersion xpVersion, final String systemVersionRange )
     {
         validateApplicationName( application.getName().get() );
 
@@ -67,7 +71,7 @@ final class BundleConfigurator
         instruction( "-dsannotations", "*" );
 
         instruction( "Bundle-SymbolicName", application.getName().get() );
-        instruction( "X-System-Version", xpVersion.range );
+        instruction( "X-System-Version", systemVersionRange );
         instruction( "X-Bundle-Type", application.getSystemApp().get() ? SYSTEM_BUNDLE_TYPE : APPLICATION_BUNDLE_TYPE );
         instruction( "X-Capability", String.join( ",", application.getCapabilities().get() ) );
         instruction( "X-Script-Engine", application.getScriptEngine().getOrNull() );
